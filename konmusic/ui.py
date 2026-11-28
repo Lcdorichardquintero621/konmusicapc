@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageOps, ImageTk
 
-from . import downloader, media, paths
+from . import downloader, media, paths, recognize
 from .config import Config
 from .theme import (BG, CARD, FONT, FONT_B, FONT_BIG, GREEN, MUTED, SOFT, TEXT,
                     GradientBar, ScrollFrame, button, choice)
@@ -102,6 +102,7 @@ class App(tk.Tk):
         self.thumbs = Thumbs(self.post)
         self.dm = downloader.DownloadManager(self.post, self.on_jobs_changed, self.on_download_done)
         self.player = None
+        self._rec = None
         self.selected_folder = None
         self.scanning = False
         self.lib_limit = PAGE
@@ -116,7 +117,8 @@ class App(tk.Tk):
             self._refs.append(logo)
         except Exception:
             pass
-        GradientBar(self, "KonMusic", logo).pack(fill="x")
+        GradientBar(self, "KonMusic", logo,
+                    on_search=self.open_recognizer).pack(fill="x")
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=8, pady=8)
@@ -135,6 +137,16 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(100, self._pump)
         threading.Thread(target=self._load_engine_info, daemon=True).start()
+
+    def open_recognizer(self):
+        """Botón 'Buscar canción': escucha con el micrófono y muestra el resultado."""
+        try:
+            if self._rec is not None and self._rec._alive():
+                self._rec.win.lift()
+                return
+        except Exception:
+            pass
+        self._rec = recognize.RecognizeWindow(self, self.cfg)
 
     # -- infraestructura -------------------------------------------------------
     def _set_icon(self):

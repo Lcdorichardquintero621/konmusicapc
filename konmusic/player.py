@@ -5,8 +5,9 @@ import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from . import paths
+from . import media, paths, websearch
 from .theme import FONT_B, GREEN_DARK, button, choice
+from .thumbs import make_cover
 
 _vlc = None
 
@@ -76,6 +77,11 @@ class PlayerWindow(tk.Toplevel):
         self._build_controls()
         self.video = tk.Frame(self, bg="black")
         self.video.pack(fill="both", expand=True)
+        # Para canciones: carátula, o el gorila escuchando música si no tiene imagen
+        self.cover_lbl = tk.Label(self, bg="#0B2A12")
+        self.cover_lbl.bind("<Configure>", self._render_cover)
+        self._cover_src = None
+        self._cover_photo = None
 
         self.instance = vlc.Instance()
         self.player = self.instance.media_player_new()
@@ -115,6 +121,7 @@ class PlayerWindow(tk.Toplevel):
         self.btn_play.pack(side="left", padx=4)
         button(row, "10 s ⏩", lambda: self.skip(10000), "dark").pack(side="left", padx=4)
         button(row, "Siguiente ⏭", self.next, "dark").pack(side="left", padx=4)
+        button(row, "🔍 Buscar canción", self.song_search, "dark").pack(side="left", padx=(14, 4))
 
         row2 = tk.Frame(self.controls, bg=GREEN_DARK)
         row2.pack(pady=(2, 10))
@@ -163,12 +170,48 @@ class PlayerWindow(tk.Toplevel):
         self.player.set_media(media)
         self.player.play()
         self.ended = False
+        self._set_mode(path)
         self.title(f"{os.path.splitext(os.path.basename(path))[0]} — KonMusic")
         self.count_lbl.config(text=f"{i + 1} / {len(self.paths)}" if len(self.paths) > 1 else "")
         self.set_speed(self.speed_var.get())
         pos = self.cfg.get_pos(path)
         if pos > 5000:
             self.after(900, lambda: self.player.set_time(pos))
+
+    def _set_mode(self, path):
+        if media.is_video(path):
+            self.cover_lbl.pack_forget()
+            if not self.video.winfo_ismapped():
+                self.video.pack(fill="both", expand=True)
+            return
+        src = make_cover(path) or paths.resource_path("assets/logo_512.png")
+        try:
+            from PIL import Image
+            self._cover_src = Image.open(src).convert("RGBA")
+        except Exception:
+            self._cover_src = None
+        self.video.pack_forget()
+        self.cover_lbl.pack(fill="both", expand=True)
+        self._render_cover()
+
+    def _render_cover(self, _e=None):
+        if self._cover_src is None:
+            return
+        w, h = self.cover_lbl.winfo_width(), self.cover_lbl.winfo_height()
+        if w < 60 or h < 60:
+            return
+        try:
+            from PIL import Image, ImageOps, ImageTk
+            side = int(min(w, h) * 0.85)
+            img = ImageOps.contain(self._cover_src, (side, side), Image.LANCZOS)
+            self._cover_photo = ImageTk.PhotoImage(img)
+            self.cover_lbl.configure(image=self._cover_photo)
+        except Exception:
+            pass
+
+    def song_search(self):
+        name = os.path.splitext(os.path.basename(self.paths[self.index]))[0]
+        websearch.ask_and_search(self, name)
 
     def save_pos(self):
         try:

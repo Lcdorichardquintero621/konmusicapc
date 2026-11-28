@@ -62,3 +62,34 @@ class Thumbs:
             if res:
                 self.post(lambda: callback(res))
         self.pool.submit(work)
+
+
+def make_cover(path):
+    """Carátula grande incrustada en un archivo de audio (jpg en caché); None si no tiene."""
+    ff = paths.find_ffmpeg()
+    if not ff:
+        return None
+    d = os.path.join(paths.data_dir(), "thumbs")
+    os.makedirs(d, exist_ok=True)
+    try:
+        m = os.path.getmtime(path)
+    except OSError:
+        return None
+    out = os.path.join(d, "cover_" + hashlib.md5(f"{path}|{m}".encode("utf-8", "ignore")).hexdigest() + ".jpg")
+    if os.path.isfile(out):
+        return out
+    if os.path.isfile(out + ".none"):
+        return None
+    try:
+        subprocess.run([ff, "-y", "-loglevel", "error", "-i", path, "-an", "-frames:v", "1",
+                        "-vf", "scale=700:-2", out],
+                       capture_output=True, timeout=8, creationflags=paths.no_window_flags())
+    except Exception:
+        pass
+    if os.path.isfile(out) and os.path.getsize(out) > 0:
+        return out
+    try:
+        open(out + ".none", "w").close()
+    except OSError:
+        pass
+    return None

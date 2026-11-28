@@ -33,6 +33,10 @@ class CoreTests(unittest.TestCase):
         os.environ["XDG_CONFIG_HOME"] = self.tmp
         from konmusic import paths
         self.paths = paths
+        self._orig = (paths.ytdlp_cmd, paths.find_ffmpeg)
+
+    def tearDown(self):
+        self.paths.ytdlp_cmd, self.paths.find_ffmpeg = self._orig
 
     def test_media_scan_and_sizes(self):
         from konmusic import media
@@ -131,3 +135,117 @@ class CoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SearchTests(unittest.TestCase):
+    def test_search_url(self):
+        from konmusic import websearch
+        self.assertEqual(websearch.search_url(" Bohemian Rhapsody  letra "),
+                         "https://www.google.com/search?q=Bohemian+Rhapsody++letra")
+        self.assertTrue(websearch.search_url("canción ñ").startswith("https://www.google.com/search?q=canci%C3%B3n"))
+
+    def test_make_cover(self):
+        import subprocess
+        import tempfile
+        from konmusic import thumbs
+        d = tempfile.mkdtemp()
+        os.environ["XDG_CONFIG_HOME"] = d
+        os.environ["APPDATA"] = d
+        sin = os.path.join(d, "sin.mp3")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", sin], check=True)
+        self.assertIsNone(thumbs.make_cover(sin))  # sin carátula -> se usará el gorila
+        img = os.path.join(d, "c.jpg")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=300x300:d=1",
+                        "-frames:v", "1", img], check=True)
+        con = os.path.join(d, "con.mp3")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", sin, "-i", img, "-map", "0", "-map", "1",
+                        "-c", "copy", "-id3v2_version", "3", con], check=True)
+        self.assertTrue(thumbs.make_cover(con))
+
+
+class RecognizeTests(unittest.TestCase):
+    def test_wav_and_parse(self):
+        from konmusic import recognize as r
+        wav = r.make_wav(b"\x00\x01" * 1000)
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertEqual(wav[8:12], b"WAVE")
+        found = r.parse_response({"status": "success", "result": {
+            "artist": "Queen", "title": "Bohemian Rhapsody", "album": "A Night at the Opera",
+            "release_date": "1975-10-31", "song_link": "https://lis.tn/x",
+            "spotify": {"external_urls": {"spotify": "https://open.spotify.com/track/1"}},
+            "apple_music": {"url": "https://music.apple.com/x"}}})
+        self.assertIsNone(found[1])
+        self.assertEqual((found[0]["title"], found[0]["year"], found[0]["spotify"]),
+                         ("Bohemian Rhapsody", "1975", "https://open.spotify.com/track/1"))
+        self.assertEqual(r.parse_response({"status": "success", "result": None}), (None, None))
+        self.assertIn("límite", r.parse_response({"status": "error", "error": {"error_code": 901}})[1])
+        self.assertEqual(r.parse_response({"status": "error", "error": {"error_code": 5, "error_message": "x"}})[1], "x")
+
+    def test_recognize_against_fake_server(self):
+        import http.server
+        import json
+        import threading
+        from konmusic import recognize as r
+        seen = {}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers["Content-Length"])
+                body = self.rfile.read(n)
+                seen["ctype"] = self.headers["Content-Type"]
+                seen["body"] = body
+                ans = {"status": "success", "result": {"artist": "A", "title": "T", "release_date": "2000-01-01"}}
+                out = json.dumps(ans).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        res, err = r.recognize(r.make_wav(b"\x00\x00" * 500), "MI_TOKEN", f"http://127.0.0.1:{srv.server_port}/")
+        srv.shutdown()
+        self.assertIsNone(err)
+        self.assertEqual(res["title"], "T")
+        self.assertTrue(seen["ctype"].startswith("multipart/form-data; boundary="))
+        self.assertIn(b'name="api_token"\r\n\r\nMI_TOKEN', seen["body"])
+        self.assertIn(b'name="file"; filename="rec.wav"', seen["body"])
+        self.assertIn(b"RIFF", seen["body"])
+        # sin servidor -> mensaje de conexión, no excepción
+        res2, err2 = r.recognize(b"x", "", "http://127.0.0.1:9/")
+        self.assertIsNone(res2)
+        self.assertTrue(err2)
+
+    def test_record_with_fake_microphone(self):
+        import types
+        from konmusic import recognize as r
+
+        class Stream:
+            def __init__(self, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n):
+                return (b"\x00\x00" * n, False)
+
+        fake = types.ModuleType("sounddevice")
+        fake.RawInputStream = Stream
+        sys.modules["sounddevice"] = fake
+        try:
+            prog = []
+            pcm = r.record(1, prog.append, threading.Event())
+            self.assertEqual(len(pcm), r.RATE * 2)
+            self.assertAlmostEqual(prog[-1], 1.0)
+            ev = threading.Event()
+            ev.set()
+            self.assertIsNone(r.record(1, lambda p: None, ev))
+        finally:
+            del sys.modules["sounddevice"]

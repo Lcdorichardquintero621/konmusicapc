@@ -57,9 +57,10 @@ def choice(parent, text, variable, value, command=None, dark=False):
 class GradientBar(tk.Canvas):
     """Barra superior con degradado de verde hoja a verde tierno, logo y título."""
 
-    def __init__(self, parent, title, logo=None, height=68):
+    def __init__(self, parent, title, logo=None, height=68, on_search=None):
         super().__init__(parent, height=height, highlightthickness=0, bd=0, bg=GREEN)
         self.h = height
+        self.on_search = on_search
         self.logo = logo
         self.title_txt = title
         self.bind("<Configure>", self._draw)
@@ -81,6 +82,28 @@ class GradientBar(tk.Canvas):
             x0 += self.logo.width() + 12
         self.create_text(x0, self.h // 2, text=self.title_txt, anchor="w", fill="white",
                          font=("Segoe UI", 22, "bold"))
+        if self.on_search:
+            self._draw_search(w)
+
+    def _draw_search(self, w):
+        """Botón 'Buscar canción' arriba a la derecha: abre los resultados en Google."""
+        cy, r = self.h // 2, 19
+        x2 = w - 16
+        x1 = x2 - 178
+        tag = "search"
+        self.create_oval(x1, cy - r, x1 + 2 * r, cy + r, fill="white", outline="white", tags=tag)
+        self.create_oval(x2 - 2 * r, cy - r, x2, cy + r, fill="white", outline="white", tags=tag)
+        self.create_rectangle(x1 + r, cy - r, x2 - r, cy + r, fill="white", outline="white", tags=tag)
+        # lupa dibujada (sin depender de emojis) + nota musical
+        mx, my = x1 + 20, cy - 2
+        self.create_oval(mx - 8, my - 8, mx + 6, my + 6, outline=GREEN, width=3, tags=tag)
+        self.create_line(mx + 5, my + 5, mx + 12, my + 12, fill=GREEN, width=3, tags=tag)
+        self.create_text(mx + 10, my - 10, text="♪", fill=GREEN_MID, font=("Segoe UI", 11, "bold"), tags=tag)
+        self.create_text(x1 + 46, cy, text="Buscar canción", anchor="w", fill=GREEN_DARK,
+                         font=("Segoe UI", 11, "bold"), tags=tag)
+        self.tag_bind(tag, "<Button-1>", lambda e: self.on_search())
+        self.tag_bind(tag, "<Enter>", lambda e: self.config(cursor="hand2"))
+        self.tag_bind(tag, "<Leave>", lambda e: self.config(cursor=""))
 
 
 class ScrollFrame(tk.Frame):
